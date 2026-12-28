@@ -2,6 +2,7 @@ package com.home.wirelessprint
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -9,9 +10,14 @@ import android.provider.Settings
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
@@ -105,9 +111,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        )
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        // 自动让出顶部通知栏/挖孔区与底部手势导航栏
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            v.updatePadding(
+                left = bars.left,
+                top = bars.top,
+                right = bars.right,
+                bottom = bars.bottom
+            )
+            insets
+        }
 
         restorePreferences()
         renderServerHeader()
@@ -425,53 +449,118 @@ class MainActivity : AppCompatActivity() {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
         val action = intent.action ?: return
-        val type = intent.type.orEmpty()
+        val type = intent.type.orEmpty().lowercase(Locale.ROOT)
 
         when (action) {
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data ?: return
+                routeIncomingFileUri(uri, type, sourceLabel = "微信/外部打开")
+            }
+
             Intent.ACTION_SEND -> {
-                when {
-                    type.startsWith("image/") -> {
-                        val uri = getParcelableUri(intent, Intent.EXTRA_STREAM)
-                        if (uri != null) {
-                            val job = SystemPrintLauncher.printImages(this, listOf(uri), currentPrintPrefs())
-                            recordHistory("分享图片", job)
-                        }
-                    }
-                    type == "application/pdf" -> {
-                        val uri = getParcelableUri(intent, Intent.EXTRA_STREAM)
-                        if (uri != null) {
-                            val job = SystemPrintLauncher.printPdf(this, uri, currentPrintPrefs())
-                            recordHistory("分享PDF", job)
-                        }
-                    }
-                    type == "text/plain" -> {
-                        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim()
-                        if (sharedText.startsWith("http://") || sharedText.startsWith("https://")) {
-                            showWebPrintDialog(prefillUrl = sharedText)
-                        } else if (sharedText.isNotBlank()) {
-                            showTextPrintDialog(prefillText = sharedText)
-                        }
-                    }
+                val streamUri = getParcelableUri(intent, Intent.EXTRA_STREAM)
+                if (streamUri != null) {
+                    routeIncomingFileUri(streamUri, type, sourceLabel = "分享文件")
+                    return
+                }
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim()
+                if (sharedText.startsWith("http://") || sharedText.startsWith("https://")) {
+                    showWebPrintDialog(prefillUrl = sharedText)
+                } else if (sharedText.isNotBlank()) {
+                    showTextPrintDialog(prefillText = sharedText)
                 }
             }
 
             Intent.ACTION_SEND_MULTIPLE -> {
-                if (type.startsWith("image/")) {
-                    val uris = getParcelableUriList(intent, Intent.EXTRA_STREAM)
-                    if (uris.isNotEmpty()) {
-                        val job = SystemPrintLauncher.printImages(this, uris, currentPrintPrefs())
-                        recordHistory("批量分享", job)
+                val uris = getParcelableUriList(intent, Intent.EXTRA_STREAM)
+                if (uris.isNotEmpty()) {
+                    val job = SystemPrintLauncher.printImages(this, uris, currentPrintPrefs())
+                    recordHistory("批量分享", job)
+                }
+            }
+        }
+    }
+
+    /**
+     * 智能识别微信/外部传来的文件（结合 MIME、ContentResolver、后缀名和文件头魔数）
+     */
+    private fun routeIncomingFileUri(uri: Uri, intentMime: String, sourceLabel: String) {
+        val resolvedMime = (contentResolver.getType(uri) ?: intentMime).lowercase(Locale.ROOT)
+        val displayName = (SystemPrintLauncher.queryDisplayName(this, uri) ?: uri.lastPathSegment.orEmpty())
+            .lowercase(Locale.ROOT)
+
+        val isPdf = resolvedMime.contains("pdf") ||
+            displayName.endsWith(".pdf") ||
+            isPdfByMagicBytes(uri)
+
+        val isImage = resolvedMime.startsWith("image/") ||
+            displayName.endsWith(".jpg") || displayName.endsWith(".jpeg") ||
+            displayName.endsWith(".png") || displayName.endsWith(".webp") ||
+            displayName.endsWith(".bmp") || displayName.endsWith(".heic")
+
+        val isText = resolvedMime.startsWith("text/") || displayName.endsWith(".txt")
+
+        when {
+            isPdf -> {
+                val job = SystemPrintLauncher.printPdf(this, uri, currentPrintPrefs())
+                recordHistory(sourceLabel, job)
+            }
+
+            isImage -> {
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("收到图片，选择打印方式")
+                    .setItems(arrayOf("直接按 A4 打印", "进入文档扫描（去灰底漂白 / 四点拉正）")) { _, which ->
+                        if (which == 0) {
+                            val job = SystemPrintLauncher.printImages(this, listOf(uri), currentPrintPrefs())
+                            recordHistory(sourceLabel, job)
+                        } else {
+                            startActivity(
+                                Intent(this, DocumentScanActivity::class.java).apply {
+                                    data = uri
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                            )
+                        }
                     }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+
+            isText -> {
+                val text = try {
+                    contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                } catch (_: Exception) {
+                    ""
+                }
+                if (text.isNotBlank()) {
+                    showTextPrintDialog(prefillText = text.take(20000))
+                } else {
+                    Toast.makeText(this, "无法读取该文本文件内容", Toast.LENGTH_SHORT).show()
                 }
             }
 
-            Intent.ACTION_VIEW -> {
-                val uri = intent.data
-                if (uri != null && (type == "application/pdf" || uri.toString().endsWith(".pdf", ignoreCase = true))) {
-                    val job = SystemPrintLauncher.printPdf(this, uri, currentPrintPrefs())
-                    recordHistory("打开PDF", job)
-                }
+            else -> {
+                Toast.makeText(
+                    this,
+                    "暂不支持直接打印该格式（请先在微信/WPS 导出为 PDF 或图片后再打开）",
+                    Toast.LENGTH_LONG
+                ).show()
             }
+        }
+    }
+
+    private fun isPdfByMagicBytes(uri: Uri): Boolean {
+        return try {
+            contentResolver.openInputStream(uri)?.use { input ->
+                val header = ByteArray(5)
+                val n = input.read(header)
+                n >= 4 && header[0] == '%'.code.toByte() &&
+                    header[1] == 'P'.code.toByte() &&
+                    header[2] == 'D'.code.toByte() &&
+                    header[3] == 'F'.code.toByte()
+            } ?: false
+        } catch (_: Exception) {
+            false
         }
     }
 

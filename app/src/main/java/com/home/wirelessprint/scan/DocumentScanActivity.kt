@@ -12,9 +12,14 @@ import android.os.Bundle
 import android.view.View
 import android.widget.SeekBar
 import android.widget.Toast
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.home.wirelessprint.databinding.ActivityDocumentScanBinding
@@ -28,6 +33,10 @@ import kotlin.concurrent.thread
 import kotlin.math.min
 
 class DocumentScanActivity : AppCompatActivity() {
+
+    companion object {
+        const val EXTRA_INITIAL_IMAGE_URI = "extra_initial_image_uri"
+    }
 
     private lateinit var binding: ActivityDocumentScanBinding
 
@@ -69,13 +78,37 @@ class DocumentScanActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
         super.onCreate(savedInstanceState)
         binding = ActivityDocumentScanBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        // 让出顶部通知栏/挖孔与底部手势导航栏
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            v.updatePadding(
+                left = bars.left,
+                top = bars.top,
+                right = bars.right,
+                bottom = bars.bottom
+            )
+            insets
+        }
+
         setupListeners()
         updateFilterButtonStyles()
         updatePageBadge()
+
+        // 支持从微信/外部传入图片直接进入文档扫描增强（通过 intent.data 自动继承临时读权限）
+        val incomingUri = intent.data ?: intent.getStringExtra(EXTRA_INITIAL_IMAGE_URI)?.let { Uri.parse(it) }
+        incomingUri?.let { uri ->
+            loadInputImage(uri)
+        }
     }
 
     private fun setupListeners() {
