@@ -3,7 +3,11 @@ name: Build Android APK
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -26,8 +30,35 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK
+      - name: Prepare Release APK
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
+            TAG_NAME="latest"
+          fi
+          cp app/build/outputs/apk/debug/app-debug.apk "WirelessPrint-${TAG_NAME}.apk"
+          echo "APK_FILE=WirelessPrint-${TAG_NAME}.apk" >> $GITHUB_ENV
+
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: wireless-print-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: wireless-print-apk
+          path: ${{ env.APK_FILE }}
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "无线打印 ${{ github.ref_name }}"
+          body: |
+            ## 无线打印 Android App (${{ github.ref_name }})
+            调用 Android 原生系统打印服务（`PrintManager`），支持家庭 CUPS / AirPrint / IPP 无线打印服务器。
+
+            ### 核心功能
+            - **实时打印服务器状态卡**：自动检测在线状态与延迟，支持自定义服务器地址
+            - **纯原生离线文档扫描仪**：四点透视拉正、90° 旋转、文档漂白去灰底、自适应去阴影黑白、多页连拍、一键打印 & 导出高清多页 PDF
+            - **照片 / 多图打印**：自动纠正竖拍方向，A4 分页居中/铺满打印
+            - **身份证 1:1 A4 同页拼版**：按二代身份证真实尺寸（85.6×54mm）居中上下排布
+            - **PDF 原生无损打印 / 文字排版打印 / 网页链接打印 / 中文诊断测试页**
+            - **全局分享直打**：微信、相册、文件管理器点「分享 / 用其他应用打开」直接呼出系统打印
+          files: ${{ env.APK_FILE }}
