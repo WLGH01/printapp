@@ -1,15 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content">
+<LinearLayout
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:paddingHorizontal="20dp"
+    android:paddingLeft="20dp" android:paddingRight="20dp"
     android:paddingTop="12dp">
 
+    <LinearLayout style="@style/Row" android:layout_marginBottom="8dp">
+        <Button android:id="@+id/saved" style="@style/Action" android:text="已保存的打印机"/>
+        <Button android:id="@+id/add" style="@style/Action" android:text="＋ 新增"/>
+    </LinearLayout>
     <com.google.android.material.textfield.TextInputLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:hint="打印机名称（仅用于首页显示）">
+        android:hint="打印机名称">
 
         <com.google.android.material.textfield.TextInputEditText
             android:id="@+id/etPrinterLabel"
@@ -22,7 +27,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
-        android:hint="CUPS 服务器地址">
+        android:hint="打印地址（含队列路径）">
 
         <com.google.android.material.textfield.TextInputEditText
             android:id="@+id/etServerUrl"
@@ -31,4 +36,8 @@
             android:inputType="textUri"
             android:singleLine="true" />
     </com.google.android.material.textfield.TextInputLayout>
+    <TextView style="@style/Caption" android:layout_marginTop="10dp" android:text="可输入 IP 地址或完整的 IPP 地址。仅在可信局域网使用明文连接。" />
+    <Button android:id="@+id/openCups" style="@style/Action" android:text="在浏览器管理 CUPS"/>
+    <Button android:id="@+id/findQueues" style="@style/Action" android:text="查找服务器上的队列"/>
 </LinearLayout>
+</ScrollView>

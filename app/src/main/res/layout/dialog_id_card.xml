@@ -1,15 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content">
+<LinearLayout
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:paddingHorizontal="20dp"
+    android:paddingLeft="20dp" android:paddingRight="20dp"
     android:paddingTop="12dp">
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="自动按中国二代身份证真实 1:1 比例（85.6×54mm）上下居中排版到一张 A4 纸上："
+        android:text="请先裁去照片背景。正反面会排在同一张 A4 纸上，每个卡位为 85.6 × 54 mm。"
         android:textColor="@color/text_secondary"
         android:textSize="13sp" />
 
@@ -19,7 +20,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="14dp"
-        android:text="1. 选择身份证正面照片（未选择）" />
+        android:text="选择正面照片" />
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btnPickIdBack"
@@ -27,5 +28,6 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:text="2. 选择身份证反面照片（未选择）" />
+        android:text="选择反面照片" />
 </LinearLayout>
+</ScrollView>

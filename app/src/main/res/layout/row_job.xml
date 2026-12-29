@@ -1,0 +1,8 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Row" android:padding="12dp" android:background="?attr/selectableItemBackground">
+    <LinearLayout style="@style/Column" android:layout_width="0dp" android:layout_weight="1">
+        <TextView android:id="@+id/jobName" style="@style/Caption" android:textColor="@color/text_primary" android:textSize="15sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/jobDetail" style="@style/Caption" android:layout_marginTop="4dp"/>
+    </LinearLayout>
+    <TextView android:id="@+id/jobAction" style="@style/Caption" android:layout_marginStart="6dp" android:textColor="@color/primary"/>
+</LinearLayout>

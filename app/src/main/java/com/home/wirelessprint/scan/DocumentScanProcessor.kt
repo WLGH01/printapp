@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.PointF
 import android.net.Uri
 import android.os.Build
+import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.hypot
@@ -44,7 +45,7 @@ object DocumentScanProcessor {
                             max(1, (info.size.height * r).toInt())
                         )
                     }
-                }.copy(Bitmap.Config.ARGB_8888, false)
+                }
             }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -54,7 +55,20 @@ object DocumentScanProcessor {
                 inSampleSize = sample
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+            val bitmap = context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, opts)
+            } ?: return null
+            val exif = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { ExifInterface(it) }
+            }.getOrNull() ?: return bitmap
+            if (!exif.isFlipped && exif.rotationDegrees == 0) return bitmap
+            val matrix = Matrix().apply {
+                if (exif.isFlipped) postScale(-1f, 1f)
+                postRotate(exif.rotationDegrees.toFloat())
+            }
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
+                if (it !== bitmap) bitmap.recycle()
+            }
         } catch (_: Exception) {
             null
         }
@@ -282,7 +296,7 @@ object DocumentScanProcessor {
         val dir = File(context.cacheDir, "captures").apply { mkdirs() }
         val file = File(dir, "${prefix}_${System.currentTimeMillis()}.jpg")
         FileOutputStream(file).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+            check(bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)) { "保存扫描页失败" }
             out.flush()
         }
         return Uri.fromFile(file)

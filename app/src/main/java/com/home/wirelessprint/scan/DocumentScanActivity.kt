@@ -1,12 +1,8 @@
 package com.home.wirelessprint.scan
 
-import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Matrix
-import android.graphics.Paint
-import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -23,14 +19,15 @@ import androidx.core.view.updatePadding
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.home.wirelessprint.databinding.ActivityDocumentScanBinding
-import com.home.wirelessprint.print.PrintPreferences
-import com.home.wirelessprint.print.SystemPrintLauncher
+import com.home.wirelessprint.print.*
+import androidx.lifecycle.lifecycleScope
+import androidx.core.view.children
+import android.view.ViewGroup
+import kotlinx.coroutines.*
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.concurrent.thread
-import kotlin.math.min
 
 class DocumentScanActivity : AppCompatActivity() {
 
@@ -100,6 +97,9 @@ class DocumentScanActivity : AppCompatActivity() {
             insets
         }
 
+        pendingCameraUri = savedInstanceState?.getString("camera")?.let(Uri::parse)
+        scannedPageUris.addAll(savedInstanceState?.getStringArrayList("pages").orEmpty().map(Uri::parse))
+        pendingExportPages = savedInstanceState?.getStringArrayList("export").orEmpty().map(Uri::parse)
         setupListeners()
         updateFilterButtonStyles()
         updatePageBadge()
@@ -111,6 +111,13 @@ class DocumentScanActivity : AppCompatActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("camera", pendingCameraUri?.toString())
+        outState.putStringArrayList("pages", ArrayList(scannedPageUris.map(Uri::toString)))
+        outState.putStringArrayList("export", ArrayList(pendingExportPages.map(Uri::toString)))
+    }
+
     private fun setupListeners() {
         binding.btnScanBack.setOnClickListener { finish() }
         binding.btnStartCamera.setOnClickListener { launchCamera() }
@@ -119,15 +126,10 @@ class DocumentScanActivity : AppCompatActivity() {
         // 裁切步骤按钮
         binding.btnRotate90.setOnClickListener {
             val bmp = rawBitmap ?: return@setOnClickListener
-            setProcessing(true)
-            thread {
-                val rotated = DocumentScanProcessor.rotate90(bmp)
-                runOnUiThread {
-                    rawBitmap?.recycle()
-                    rawBitmap = rotated
-                    binding.cropOverlayView.setImageBitmap(rotated, resetCorners = true)
-                    setProcessing(false)
-                }
+            process({ DocumentScanProcessor.rotate90(bmp) }) { rotated ->
+                rawBitmap?.recycle()
+                rawBitmap = rotated
+                binding.cropOverlayView.setImageBitmap(rotated, resetCorners = true)
             }
         }
 
@@ -138,24 +140,22 @@ class DocumentScanActivity : AppCompatActivity() {
         binding.btnConfirmCrop.setOnClickListener {
             val bmp = rawBitmap ?: return@setOnClickListener
             val corners = binding.cropOverlayView.getNormalizedCorners()
-            setProcessing(true)
-            thread {
+            process({
                 val cropped = DocumentScanProcessor.perspectiveCrop(bmp, corners)
                 val enhanced = DocumentScanProcessor.applyFilter(cropped, currentFilter, currentStrength)
-                runOnUiThread {
-                    croppedBitmap?.recycle()
-                    enhancedBitmap?.recycle()
-                    croppedBitmap = cropped
-                    enhancedBitmap = enhanced
+                cropped to enhanced
+            }) { (cropped, enhanced) ->
+                croppedBitmap?.recycle()
+                enhancedBitmap?.recycle()
+                croppedBitmap = cropped
+                enhancedBitmap = enhanced
 
-                    binding.cropOverlayView.cropOverlayVisible = false
-                    binding.cropOverlayView.setImageBitmap(enhanced, resetCorners = false)
-                    binding.barCropStep.visibility = View.GONE
-                    binding.barEnhanceStep.visibility = View.VISIBLE
-                    binding.tvScanTitle.text = "扫描增强预览"
-                    updatePageBadge()
-                    setProcessing(false)
-                }
+                binding.cropOverlayView.cropOverlayVisible = false
+                binding.cropOverlayView.setImageBitmap(enhanced, resetCorners = false)
+                binding.barCropStep.visibility = View.GONE
+                binding.barEnhanceStep.visibility = View.VISIBLE
+                binding.tvScanTitle.text = "扫描增强预览"
+                updatePageBadge()
             }
         }
 
@@ -190,9 +190,8 @@ class DocumentScanActivity : AppCompatActivity() {
 
         // 加扫下一页（弹出选择拍照或相册）
         binding.btnAddMorePage.setOnClickListener {
-            commitCurrentPageToQueue()
             MaterialAlertDialogBuilder(this)
-                .setTitle("已保存第 ${scannedPageUris.size} 页，继续添加？")
+                .setTitle("继续扫描第 ${scannedPageUris.size + 2} 页")
                 .setItems(arrayOf("拍照扫描下一页", "从相册导入下一页")) { _, which ->
                     if (which == 0) launchCamera() else pickGalleryLauncher.launch("image/*")
                 }
@@ -200,28 +199,15 @@ class DocumentScanActivity : AppCompatActivity() {
                 .show()
         }
 
-        // 导出多页高清 A4 PDF
         binding.btnExportPdf.setOnClickListener {
-            val allPages = collectAllPagesForOutput()
-            if (allPages.isEmpty()) {
-                Toast.makeText(this, "请先扫描至少一页文档", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
+            output { pages ->
+                pendingExportPages = pages
+                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.CHINA).format(Date())
+                createPdfLauncher.launch("扫描文档_$stamp.pdf")
             }
-            pendingExportPages = allPages
-            val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.CHINA).format(Date())
-            createPdfLauncher.launch("扫描文档_$stamp.pdf")
         }
-
-        // 一键打印全部已扫描页
         binding.btnPrintScanned.setOnClickListener {
-            val allPages = collectAllPagesForOutput()
-            if (allPages.isEmpty()) {
-                Toast.makeText(this, "请先扫描至少一页文档", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val prefs = loadUserPrintPrefs()
-            SystemPrintLauncher.printImages(this, allPages, prefs.copy(fillPage = false))
-            appendHistory("文档扫描(${allPages.size}页)")
+            output { pages -> Source(Kind.SCAN, pages).preview(this) }
         }
     }
 
@@ -238,31 +224,29 @@ class DocumentScanActivity : AppCompatActivity() {
     }
 
     private fun loadInputImage(uri: Uri) {
-        setProcessing(true)
-        thread {
-            val bmp = DocumentScanProcessor.loadBitmap(this, uri, maxDim = 2000)
-            runOnUiThread {
-                setProcessing(false)
-                if (bmp == null) {
-                    Toast.makeText(this, "图片读取失败，请重试", Toast.LENGTH_SHORT).show()
-                    return@runOnUiThread
-                }
-                rawBitmap?.recycle()
-                croppedBitmap?.recycle()
-                enhancedBitmap?.recycle()
-                rawBitmap = bmp
-                croppedBitmap = null
-                enhancedBitmap = null
+        val previous = enhancedBitmap
+        process({
+            val image = DocumentScanProcessor.loadBitmap(applicationContext, uri, maxDim = 2000)
+                ?: error("图片读取失败，请重试")
+            val saved = previous?.let { DocumentScanProcessor.saveBitmapToCache(applicationContext, it) }
+            image to saved
+        }) { (bmp, saved) ->
+            if (saved != null) scannedPageUris.add(saved)
+            rawBitmap?.recycle()
+            croppedBitmap?.recycle()
+            enhancedBitmap?.recycle()
+            rawBitmap = bmp
+            croppedBitmap = null
+            enhancedBitmap = null
 
-                binding.layoutEmptyHint.visibility = View.GONE
-                binding.panelControls.visibility = View.VISIBLE
-                binding.barCropStep.visibility = View.VISIBLE
-                binding.barEnhanceStep.visibility = View.GONE
-                binding.cropOverlayView.cropOverlayVisible = true
-                binding.cropOverlayView.setImageBitmap(bmp, resetCorners = true)
-                binding.tvScanTitle.text = "拖动四角拉正文档"
-                updatePageBadge()
-            }
+            binding.layoutEmptyHint.visibility = View.GONE
+            binding.panelControls.visibility = View.VISIBLE
+            binding.barCropStep.visibility = View.VISIBLE
+            binding.barEnhanceStep.visibility = View.GONE
+            binding.cropOverlayView.cropOverlayVisible = true
+            binding.cropOverlayView.setImageBitmap(bmp, resetCorners = true)
+            binding.tvScanTitle.text = "拖动四角拉正文档"
+            updatePageBadge()
         }
     }
 
@@ -275,15 +259,10 @@ class DocumentScanActivity : AppCompatActivity() {
 
     private fun reapplyCurrentFilter() {
         val base = croppedBitmap ?: return
-        setProcessing(true)
-        thread {
-            val res = DocumentScanProcessor.applyFilter(base, currentFilter, currentStrength)
-            runOnUiThread {
-                enhancedBitmap?.recycle()
-                enhancedBitmap = res
-                binding.cropOverlayView.setImageBitmap(res, resetCorners = false)
-                setProcessing(false)
-            }
+        process({ DocumentScanProcessor.applyFilter(base, currentFilter, currentStrength) }) { res ->
+            enhancedBitmap?.recycle()
+            enhancedBitmap = res
+            binding.cropOverlayView.setImageBitmap(res, resetCorners = false)
         }
     }
 
@@ -297,83 +276,29 @@ class DocumentScanActivity : AppCompatActivity() {
         for ((btn: MaterialButton, mode) in buttons) {
             val active = mode == currentFilter
             btn.backgroundTintList = ColorStateList.valueOf(
-                Color.parseColor(if (active) "#2563EB" else "#334155")
+                Color.parseColor(if (active) "#087E85" else "#334155")
             )
             btn.setTextColor(Color.WHITE)
         }
     }
 
-    private fun commitCurrentPageToQueue(): Uri? {
-        val bmp = enhancedBitmap ?: return null
-        val savedUri = DocumentScanProcessor.saveBitmapToCache(this, bmp, "scan_page_${scannedPageUris.size + 1}")
-        scannedPageUris.add(savedUri)
-        enhancedBitmap = null
-        updatePageBadge()
-        return savedUri
-    }
-
-    private fun collectAllPagesForOutput(): List<Uri> {
-        val result = scannedPageUris.toMutableList()
-        val cur = enhancedBitmap
-        if (cur != null) {
-            val tempUri = DocumentScanProcessor.saveBitmapToCache(this, cur, "scan_cur")
-            result.add(tempUri)
+    private fun output(ready: (List<Uri>) -> Unit) {
+        val current = enhancedBitmap ?: return
+        process({ DocumentScanProcessor.saveBitmapToCache(applicationContext, current) }) { last ->
+            ready(scannedPageUris + last)
         }
-        return result
     }
 
     private fun exportPagesToPdf(destUri: Uri, pageUris: List<Uri>) {
-        setProcessing(true)
-        thread {
-            val doc = PdfDocument()
-            var ok = false
+        process({
+            val file = File.createTempFile("scan_", ".pdf", cacheDir)
             try {
-                // 标准 A4 尺寸（150 DPI 对应 1240 x 1754，清晰且文件小巧）
-                val pageW = 1240
-                val pageH = 1754
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-
-                pageUris.forEachIndexed { idx, uri ->
-                    val bmp = DocumentScanProcessor.loadBitmap(this, uri, maxDim = 2000) ?: return@forEachIndexed
-                    val pageInfo = PdfDocument.PageInfo.Builder(pageW, pageH, idx + 1).create()
-                    val page = doc.startPage(pageInfo)
-                    val canvas = page.canvas
-                    canvas.drawColor(Color.WHITE)
-
-                    val margin = 36f
-                    val availW = pageW - margin * 2
-                    val availH = pageH - margin * 2
-                    val scale = min(availW / bmp.width, availH / bmp.height)
-                    val dx = (pageW - bmp.width * scale) / 2f
-                    val dy = (pageH - bmp.height * scale) / 2f
-                    val m = Matrix().apply {
-                        postScale(scale, scale)
-                        postTranslate(dx, dy)
-                    }
-                    canvas.drawBitmap(bmp, m, paint)
-                    bmp.recycle()
-                    doc.finishPage(page)
-                }
-
-                contentResolver.openOutputStream(destUri)?.use { out ->
-                    doc.writeTo(out)
-                    out.flush()
-                }
-                ok = true
-            } catch (_: Exception) {
-                ok = false
-            } finally {
-                doc.close()
-            }
-
-            runOnUiThread {
-                setProcessing(false)
-                Toast.makeText(
-                    this,
-                    if (ok) "已成功导出 ${pageUris.size} 页高清 PDF！" else "导出 PDF 失败",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
+                Documents(applicationContext).create(Source(Kind.SCAN, pageUris), file)
+                val stream = contentResolver.openOutputStream(destUri, "wt") ?: error("无法写入")
+                stream.use { out -> file.inputStream().use { it.copyTo(out) } }
+            } finally { file.delete() }
+        }) {
+            Toast.makeText(this, "已保存 ${pageUris.size} 页 PDF", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -382,31 +307,27 @@ class DocumentScanActivity : AppCompatActivity() {
         binding.tvPageCounter.text = "$count 页"
     }
 
-    private fun setProcessing(show: Boolean) {
-        binding.layoutProcessing.visibility = if (show) View.VISIBLE else View.GONE
-    }
-
-    private fun loadUserPrintPrefs(): PrintPreferences {
-        val sp = getSharedPreferences("wireless_print_prefs", Context.MODE_PRIVATE)
-        return PrintPreferences(
-            fillPage = sp.getBoolean("pref_fill_page", false),
-            monochrome = sp.getBoolean("pref_monochrome", true),
-            landscape = sp.getBoolean("pref_landscape", false)
-        )
-    }
-
-    private fun appendHistory(name: String) {
-        val sp = getSharedPreferences("wireless_print_prefs", Context.MODE_PRIVATE)
-        val time = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date())
-        val line = "$time  [扫描]  $name"
-        val old = sp.getString("print_history", "").orEmpty().split("\n").filter { it.isNotBlank() }
-        sp.edit().putString("print_history", (listOf(line) + old).take(5).joinToString("\n")).apply()
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        rawBitmap?.recycle()
-        croppedBitmap?.recycle()
-        enhancedBitmap?.recycle()
+    private fun <T> process(work: suspend () -> T, done: (T) -> Unit) {
+        if (binding.layoutProcessing.visibility == View.VISIBLE) return
+        fun busy(value: Boolean) {
+            fun enable(view: View) {
+                view.isEnabled = !value
+                if (view is ViewGroup) view.children.forEach(::enable)
+            }
+            enable(binding.panelControls)
+            enable(binding.layoutEmptyHint)
+            binding.layoutProcessing.isClickable = value
+            binding.layoutProcessing.visibility = if (value) View.VISIBLE else View.GONE
+        }
+        busy(true)
+        lifecycleScope.launch {
+            try {
+                done(withContext(Dispatchers.IO) { work() })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(this@DocumentScanActivity, e.message ?: "处理失败，请重试", Toast.LENGTH_LONG).show()
+            } finally { busy(false) }
+        }
     }
 }

@@ -1,15 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content">
+<LinearLayout
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:paddingHorizontal="20dp"
+    android:paddingLeft="20dp" android:paddingRight="20dp"
     android:paddingTop="12dp">
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="粘贴任意网页地址（文章、攻略、电子票据），加载完成后自动唤起系统打印："
+        android:text="粘贴公开网页地址。加载完成后，可在应用内逐页预览。"
         android:textColor="@color/text_secondary"
         android:textSize="13sp" />
 
@@ -27,3 +28,4 @@
             android:singleLine="true" />
     </com.google.android.material.textfield.TextInputLayout>
 </LinearLayout>
+</ScrollView>

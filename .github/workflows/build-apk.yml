@@ -28,7 +28,7 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build Debug APK
-        run: gradle assembleDebug
+        run: gradle assembleDebug testDebugUnitTest
 
       - name: Prepare Release APK
         run: |
@@ -52,13 +52,10 @@ jobs:
           name: "无线打印 ${{ github.ref_name }}"
           body: |
             ## 无线打印 Android App (${{ github.ref_name }})
-            调用 Android 原生系统打印服务（`PrintManager`），支持家庭 CUPS / AirPrint / IPP 无线打印服务器。
+            支持在应用内预览并直接向支持 PDF 的 IPP / CUPS 队列打印。
 
-            ### 核心功能
-            - **实时打印服务器状态卡**：自动检测在线状态与延迟，支持自定义服务器地址
-            - **纯原生离线文档扫描仪**：四点透视拉正、90° 旋转、文档漂白去灰底、自适应去阴影黑白、多页连拍、一键打印 & 导出高清多页 PDF
-            - **照片 / 多图打印**：自动纠正竖拍方向，A4 分页居中/铺满打印
-            - **身份证 1:1 A4 同页拼版**：按二代身份证真实尺寸（85.6×54mm）居中上下排布
-            - **PDF 原生无损打印 / 文字排版打印 / 网页链接打印 / 中文诊断测试页**
-            - **全局分享直打**：微信、相册、文件管理器点「分享 / 用其他应用打开」直接呼出系统打印
+            - PDF、照片、扫描件、身份证、文字、网页与测试页
+            - A4 拼版、整理图片、缩放预览、指定页码、奇偶页打印和 PDF 导出
+            - 多台打印机切换、任务状态自动刷新和取消请求
+
           files: ${{ env.APK_FILE }}
