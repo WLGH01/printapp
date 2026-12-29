@@ -1,6 +1,22 @@
-# 无线打印 2.1
+# 无线打印 2.1.0
+
+**[下载 Android 安装包](https://github.com/WLGH01/printapp/releases/download/v2.1.0/WirelessPrint-v2.1.0.apk)** · [最新发布](https://github.com/WLGH01/printapp/releases/latest) · [版本记录](https://github.com/WLGH01/printapp/releases)
 
 在 Android 7.0 及以上设备上预览文档，确认后由应用直接向 CUPS 队列发送 IPP Print-Job。无需启用系统打印服务或安装打印插件。
+
+## 界面预览
+
+| 选择内容与查看任务 | 四点裁切文档 | 选页、份数与打印预览 |
+| :---: | :---: | :---: |
+| ![无线打印首页](docs/screenshots/home.png) | ![拖动四角拉正文档](docs/screenshots/scan.png) | ![A4 文档预览与确认打印](docs/screenshots/preview.png) |
+
+截图由 Android 界面测试渲染，队列状态、任务和文档使用示例数据。点击图片可查看大图。
+
+## 安装与升级
+
+- **本机签名的 2.0.0 和 2.1.0 测试版**可直接安装本次正式包。显示版本为 2.1.0，内部版本号已升至 5。
+- **GitHub Releases 的 1.0.0、1.0.1** 使用了不同的临时签名。请先记下打印机地址，保存需要的文件，再卸载旧版并安装本次 APK。卸载会清除本地配置和任务记录。旧版 Actions 测试包若提示签名冲突，也需这样处理。
+- 从本版开始，正式版固定使用同一签名。日常更新请从 [Releases](https://github.com/WLGH01/printapp/releases/latest) 下载。
 
 ## 连接打印机
 
@@ -33,4 +49,12 @@
 gradle :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-调试包在 `app/build/outputs/apk/debug/app-debug.apk`。旧版签名与新包不同时，Android 无法覆盖安装。测试使用本地模拟 IPP 服务和 Robolectric，不会向实体打印机发送文档。
+调试包在 `app/build/outputs/apk/debug/app-debug.apk`。测试使用本地模拟 IPP 服务和 Robolectric，不会向实体打印机发送文档。运行界面测试可在 `app/build/` 生成上面的三张截图。
+
+### 正式版签名与发布
+
+维护者把原签名文件 `release.p12` 和密码文件 `store.pass` 保存在个人目录 `~/.android/wirelessprint/`，也可用环境变量 `WIRELESSPRINT_KEY_DIR` 指定目录。请将这两个文件安全备份，切勿提交。仓库只保存[证书 SHA-256 指纹](gradle/release-cert.sha256)。
+
+1. 更新 `app/build.gradle.kts` 中的 `versionName`，并递增 `versionCode`。
+2. 运行 `gradle :app:testDebugUnitTest :app:lintRelease :app:assembleRelease`。维护者的 Debug 和 Release 包共用固定签名。签名缺失或指纹不符时，正式构建会失败。普通开发环境仍可使用自己的调试签名。
+3. 将 `app/build/outputs/apk/release/app-release.apk` 命名为 `WirelessPrint-v版本号.apk`，随对应的 `v版本号` 标签发布到 GitHub Releases。GitHub Actions 在推送时检查无签名构建和测试，发布后下载并核对包名、版本、签名和调试标志。私钥仅在本地使用。

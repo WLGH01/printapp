@@ -13,6 +13,7 @@ import android.widget.LinearLayout
 import androidx.appcompat.app.AppCompatActivity
 import com.home.wirelessprint.databinding.*
 import com.home.wirelessprint.print.*
+import com.home.wirelessprint.scan.DocumentScanActivity
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -92,21 +93,53 @@ class LayoutTest {
 
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     @Test fun compactPhoneLayout() {
+        val store = Store(RuntimeEnvironment.getApplication())
+        store.record("无线打印测试页", store.address!!.ipp, 12)
+        store.update(store.history().first(), 9)
         Robolectric.buildActivity(MainActivity::class.java).setup().use {
             val activity = it.get()
             val root = activity.findViewById<View>(android.R.id.content)
             activity.findViewById<TextView>(R.id.tvServerAddress).text = PrinterAddress(DEFAULT_QUEUE).http.authority
-            val width = (360 * activity.resources.displayMetrics.density).toInt()
-            val height = (800 * activity.resources.displayMetrics.density).toInt()
-            root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
-            root.layout(0, 0, width, height)
-            assertTrue(activity.findViewById<View>(R.id.cardWebPrint).width > width / 5)
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            root.draw(Canvas(bitmap))
-            File("build/home.png").outputStream().use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            activity.findViewById<TextView>(R.id.tvServerStatus).text = "队列就绪 · 18 ms"
+            activity.findViewById<View>(R.id.viewStatusDot).setBackgroundResource(R.drawable.dot_status_online)
+            capture(root, "home")
+            assertTrue(activity.findViewById<View>(R.id.cardWebPrint).width > root.width / 5)
+        }
+    }
+
+    private fun capture(root: View, name: String) {
+        val width = (360 * root.resources.displayMetrics.density).toInt()
+        val height = (800 * root.resources.displayMetrics.density).toInt()
+        root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, width, height)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bitmap))
+        File("build/$name.png").outputStream().use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun scanOpensSharedDocumentInCropMode() {
+        val context = RuntimeEnvironment.getApplication()
+        val input = File(context.cacheDir, "sample.png")
+        val page = Bitmap.createBitmap(595, 842, Bitmap.Config.ARGB_8888)
+        page.eraseColor(android.graphics.Color.WHITE)
+        Documents(context).diagnostic(Canvas(page), DEFAULT_QUEUE)
+        input.outputStream().use { page.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val intent = Intent(context, DocumentScanActivity::class.java).setData(android.net.Uri.fromFile(input))
+        Robolectric.buildActivity(DocumentScanActivity::class.java, intent).setup().use {
+            val activity = it.get()
+            val controls = activity.findViewById<View>(R.id.panelControls)
+            val deadline = System.currentTimeMillis() + 5000
+            while (controls.visibility != View.VISIBLE && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10)
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
             }
+            assertEquals(View.VISIBLE, controls.visibility)
+            capture(activity.findViewById(android.R.id.content), "scan")
+            assertTrue(activity.findViewById<View>(R.id.btnConfirmCrop).isShown)
         }
     }
 
@@ -143,17 +176,8 @@ class LayoutTest {
             form.allPages.performClick()
             assertTrue(form.submit.text.contains("6 页 × 2 份"))
             val root = form.root
-            val width = (360 * activity.resources.displayMetrics.density).toInt()
-            val height = (800 * activity.resources.displayMetrics.density).toInt()
-            root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
-            root.layout(0, 0, width, height)
-            assertTrue(form.submit.height > 0 && (form.submit.parent as View).bottom <= height)
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            root.draw(Canvas(bitmap))
-            File("build/preview.png").outputStream().use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-            }
+            capture(root, "preview")
+            assertTrue(form.submit.height > 0 && (form.submit.parent as View).bottom <= root.height)
         }
     }
 

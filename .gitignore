@@ -8,3 +8,9 @@ local.properties
 
 build-run.log
 .kotlin/
+*.apk
+*.jks
+*.keystore
+*.p12
+*.pass
+keystore.properties

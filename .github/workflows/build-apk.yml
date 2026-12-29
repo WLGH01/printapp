@@ -3,14 +3,16 @@ name: Build Android APK
 on:
   push:
     branches: [ main, master ]
-    tags: [ 'v*' ]
+  release:
+    types: [ published ]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -27,9 +29,9 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug APK
+      - name: Check release build without the private key
         shell: bash
-        run: gradle --console=plain --max-workers=2 :app:assembleDebug 2>&1 | tee build-run.log
+        run: gradle --console=plain --max-workers=2 -PunsignedCheck=true :app:assembleRelease 2>&1 | tee build-run.log
 
       - name: Cache Robolectric Android runtimes
         uses: actions/cache@v5
@@ -83,32 +85,27 @@ jobs:
                       annotate(case.get("name") + " — " + failure.get("message", "") + " " + " ".join(causes[-2:]))
           PY
 
-      - name: Prepare Release APK
+  verify-release:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify published APK identity and signature
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
-          TAG_NAME="${GITHUB_REF_NAME}"
-          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
-            TAG_NAME="latest"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          apk="WirelessPrint-$TAG.apk"
+          gh release download "$TAG" --pattern "$apk"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --print-certs "$apk" | tee cert.txt
+          grep -Fx "Signer #1 certificate SHA-256 digest: $(cat gradle/release-cert.sha256)" cert.txt
+          "$tools/aapt" dump badging "$apk" > badging.txt
+          grep -F "package: name='com.home.wirelessprint'" badging.txt | grep -F "versionName='${TAG#v}'"
+          if grep -q '^application-debuggable' badging.txt; then
+            echo "::error::Release APK is debuggable"
+            exit 1
           fi
-          cp app/build/outputs/apk/debug/app-debug.apk "WirelessPrint-${TAG_NAME}.apk"
-          echo "APK_FILE=WirelessPrint-${TAG_NAME}.apk" >> $GITHUB_ENV
-
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: wireless-print-apk
-          path: ${{ env.APK_FILE }}
-
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          name: "无线打印 ${{ github.ref_name }}"
-          body: |
-            ## 无线打印 Android App (${{ github.ref_name }})
-            支持在应用内预览并直接向支持 PDF 的 IPP / CUPS 队列打印。
-
-            - PDF、照片、扫描件、身份证、文字、网页与测试页
-            - A4 拼版、整理图片、缩放预览、指定页码、奇偶页打印和 PDF 导出
-            - 多台打印机切换、任务状态自动刷新和取消请求
-
-          files: ${{ env.APK_FILE }}
+          sha256sum "$apk" >> "$GITHUB_STEP_SUMMARY"
