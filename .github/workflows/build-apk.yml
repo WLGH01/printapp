@@ -31,10 +31,36 @@ jobs:
         shell: bash
         run: gradle --console=plain --max-workers=2 :app:assembleDebug 2>&1 | tee build-run.log
 
+      - name: Cache Robolectric Android runtimes
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/robolectric
+          key: robolectric-4.14.1-api34-api35-i7
+
+      - name: Verify and prepare Android test runtimes
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/robolectric"
+          cd "$RUNNER_TEMP/robolectric"
+          fetch_runtime() {
+            local version="$1" hash="$2" file="android-all-instrumented-$1.jar"
+            if echo "$hash  $file" | sha256sum -c --status; then return 0; fi
+            for mirror in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2; do
+              if curl -fsSL --connect-timeout 15 --max-time 120 --retry 2 \
+                   "$mirror/org/robolectric/android-all-instrumented/$version/$file" -o "$file" \
+                  && echo "$hash  $file" | sha256sum -c; then return 0; fi
+            done
+            echo "::error::Cannot obtain verified $file"
+            return 1
+          }
+          # API 34 runs the tests. API 35 supplies compileSdk resources.
+          fetch_runtime 14-robolectric-10818077-i7 3fdac2d463f431c6b8d83b9d0ca739e795de75fffedee648c6761bd4bd864701
+          fetch_runtime 15-robolectric-12650502-i7 33c2d7cc4186d4605269d5d411fa1818972c5b30a9f70bfbbd3d430b076af52f
+
       - name: Run IPP and Android UI tests
         shell: bash
         env:
-          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.dir=${{ runner.temp }}/robolectric
         run: gradle --console=plain --max-workers=2 :app:testDebugUnitTest 2>&1 | tee build-run.log
 
       - name: Annotate build and test errors
