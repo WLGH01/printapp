@@ -17,8 +17,8 @@ android {
         applicationId = "com.home.wirelessprint"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.1.0"
+        versionCode = 6
+        versionName = "2.2.0"
     }
 
     // Keep the signer of the locally distributed 2.0.0 APK, even if the SDK

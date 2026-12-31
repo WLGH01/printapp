@@ -49,9 +49,20 @@ fun parsePages(input: String, total: Int): List<IntRange> {
     }
 }
 
-data class PrintOptions(val copies: Int, val mono: Boolean, val pages: List<IntRange>, val exactSize: Boolean)
+enum class Sides(val label: String, val keyword: String?) {
+    DEFAULT("跟随打印机", null),
+    SINGLE("单面", "one-sided"),
+    LONG_EDGE("双面 · 长边翻页", "two-sided-long-edge"),
+    SHORT_EDGE("双面 · 短边翻页", "two-sided-short-edge")
+}
+
+data class PrintOptions(val copies: Int, val mono: Boolean, val pages: List<IntRange>, val exactSize: Boolean,
+                        val sides: Sides = Sides.DEFAULT) {
+    fun pageCount(total: Int) = if (pages.isEmpty()) total else pages.sumOf { it.last - it.first + 1 }
+}
+
 data class QueueState(val state: Int, val accepting: Boolean, val count: Int?, val formats: List<String>,
-                      val colors: List<String>, val ranges: Int?) {
+                      val colors: List<String>, val ranges: Int?, val sides: List<String>) {
     val problem get() = when {
         !accepting -> "队列已拒收任务"
         state == 5 -> "队列已暂停，请在 CUPS 恢复"
@@ -106,6 +117,7 @@ private class Request(op: Int, val id: Int) {
         out.writeByte(2)
         integer("copies", opts.copies)
         text(0x44, "media", "iso_a4_210x297mm")
+        opts.sides.keyword?.let { text(0x44, "sides", it) }
         if (includeColor) text(0x44, "print-color-mode", if (opts.mono) "monochrome" else "color")
         if (opts.exactSize) text(0x44, "print-scaling", "none")
         opts.pages.forEachIndexed { i, range ->
@@ -213,17 +225,19 @@ class IppClient(val address: PrinterAddress) {
     fun status(): QueueState {
         val r = call(11) {
             request("printer-state", "printer-is-accepting-jobs", "queued-job-count",
-                "document-format-supported", "print-color-mode-supported", "page-ranges-supported")
+                "document-format-supported", "print-color-mode-supported", "page-ranges-supported", "sides-supported")
         }
         return QueueState(r.number("printer-state") ?: 0, r.number("printer-is-accepting-jobs") == 1,
             r.number("queued-job-count"), r.strings("document-format-supported"),
-            r.strings("print-color-mode-supported"), r.number("page-ranges-supported"))
+            r.strings("print-color-mode-supported"), r.number("page-ranges-supported"), r.strings("sides-supported"))
     }
 
     fun submit(file: File, name: String, opts: PrintOptions): Receipt {
         require(opts.copies in 1..99 && file.length() > 0) { "请检查打印文件和份数" }
         val state = status()
         state.problem?.let { throw IppException(it) }
+        if (opts.sides.keyword != null && opts.sides.keyword !in state.sides)
+            throw IppException("队列未声明支持「${opts.sides.label}」，请选择其他方式或跟随打印机")
         if (opts.pages.isNotEmpty() && state.ranges != 1) throw IppException("队列未声明支持指定页码，已停止发送")
         if (!opts.mono && state.colors.isNotEmpty() && "color" !in state.colors)
             throw IppException("当前队列仅支持黑白，请切换颜色模式")

@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">无线打印</string>
+    <string name="scan_intro">自动找边、四点拉正、漂白去灰底、高清黑白\n可连续扫描多页，预览打印或保存 PDF</string>
+    <string name="crop_tip">点击自动找边，或拖动四角放大对准纸张</string>
+    <string name="detect_paper">自动找边</string>
+    <string name="retake_page">重拍本页</string>
+    <string name="export_menu">导出 ▾</string>
+    <string name="export_description">保存或分享</string>
+    <string name="print_sides">单双面</string>
 </resources>

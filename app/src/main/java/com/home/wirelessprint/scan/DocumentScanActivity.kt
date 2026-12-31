@@ -38,6 +38,8 @@ class DocumentScanActivity : AppCompatActivity() {
     private lateinit var binding: ActivityDocumentScanBinding
 
     private var pendingCameraUri: Uri? = null
+    private var pendingPage: Uri? = null
+    private var inputUri: Uri? = null
     private var rawBitmap: Bitmap? = null
     private var croppedBitmap: Bitmap? = null
     private var enhancedBitmap: Bitmap? = null
@@ -53,17 +55,14 @@ class DocumentScanActivity : AppCompatActivity() {
         ActivityResultContracts.TakePicture()
     ) { success ->
         val uri = pendingCameraUri
-        if (success && uri != null) {
-            loadInputImage(uri)
-        }
+        pendingCameraUri = null
+        receiveImage(uri.takeIf { success })
     }
 
     private val pickGalleryLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri ->
-        if (uri != null) {
-            loadInputImage(uri)
-        }
+        receiveImage(uri)
     }
 
     private val createPdfLauncher = registerForActivityResult(
@@ -98,6 +97,8 @@ class DocumentScanActivity : AppCompatActivity() {
         }
 
         pendingCameraUri = savedInstanceState?.getString("camera")?.let(Uri::parse)
+        pendingPage = savedInstanceState?.getString("pendingPage")?.let(Uri::parse)
+        inputUri = savedInstanceState?.getString("input")?.let(Uri::parse)
         scannedPageUris.addAll(savedInstanceState?.getStringArrayList("pages").orEmpty().map(Uri::parse))
         pendingExportPages = savedInstanceState?.getStringArrayList("export").orEmpty().map(Uri::parse)
         setupListeners()
@@ -106,14 +107,14 @@ class DocumentScanActivity : AppCompatActivity() {
 
         // 支持从微信/外部传入图片直接进入文档扫描增强（通过 intent.data 自动继承临时读权限）
         val incomingUri = intent.data ?: intent.getStringExtra(EXTRA_INITIAL_IMAGE_URI)?.let { Uri.parse(it) }
-        incomingUri?.let { uri ->
-            loadInputImage(uri)
-        }
+        if (pendingCameraUri == null && pendingPage == null) (inputUri ?: incomingUri)?.let { loadInputImage(it) }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("camera", pendingCameraUri?.toString())
+        outState.putString("pendingPage", pendingPage?.toString())
+        outState.putString("input", inputUri?.toString())
         outState.putStringArrayList("pages", ArrayList(scannedPageUris.map(Uri::toString)))
         outState.putStringArrayList("export", ArrayList(pendingExportPages.map(Uri::toString)))
     }
@@ -135,6 +136,17 @@ class DocumentScanActivity : AppCompatActivity() {
 
         binding.btnResetCorners.setOnClickListener {
             binding.cropOverlayView.resetCropCorners()
+        }
+
+        binding.btnRetake.setOnClickListener { launchCamera() }
+        binding.btnDetectPaper.setOnClickListener {
+            val image = rawBitmap ?: return@setOnClickListener
+            process({ detectPaper(image) }) { points ->
+                if (points != null) binding.cropOverlayView.setCropCorners(points)
+                val tip = if (points == null) "未找到清晰纸边，已保留原框。请在深色背景上拍摄或手动调整。"
+                    else "已框选纸张，请检查四角"
+                Toast.makeText(this, tip, Toast.LENGTH_SHORT).show()
+            }
         }
 
         binding.btnConfirmCrop.setOnClickListener {
@@ -193,7 +205,12 @@ class DocumentScanActivity : AppCompatActivity() {
             MaterialAlertDialogBuilder(this)
                 .setTitle("继续扫描第 ${scannedPageUris.size + 2} 页")
                 .setItems(arrayOf("拍照扫描下一页", "从相册导入下一页")) { _, which ->
-                    if (which == 0) launchCamera() else pickGalleryLauncher.launch("image/*")
+                    // The camera can force Android to reclaim the scanner process.
+                    val current = enhancedBitmap ?: return@setItems
+                    process({ DocumentScanProcessor.saveBitmapToCache(applicationContext, current) }) {
+                        pendingPage = it
+                        if (which == 0) launchCamera() else pickGalleryLauncher.launch("image/*")
+                    }
                 }
                 .setNegativeButton("取消", null)
                 .show()
@@ -219,19 +236,33 @@ class DocumentScanActivity : AppCompatActivity() {
             pendingCameraUri = uri
             takePictureLauncher.launch(uri)
         } catch (e: Exception) {
+            pendingCameraUri = null
+            pendingPage = null
             Toast.makeText(this, "启动相机失败: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun loadInputImage(uri: Uri) {
-        val previous = enhancedBitmap
+    private fun receiveImage(uri: Uri?) {
+        val previous = pendingPage
+        pendingPage = null
+        if (uri != null) loadInputImage(uri, previous)
+        else if (rawBitmap == null) (previous ?: inputUri)?.let { loadInputImage(it) }
+    }
+
+    private fun loadInputImage(uri: Uri, previous: Uri? = null) {
         process({
-            val image = DocumentScanProcessor.loadBitmap(applicationContext, uri, maxDim = 2000)
-                ?: error("图片读取失败，请重试")
-            val saved = previous?.let { DocumentScanProcessor.saveBitmapToCache(applicationContext, it) }
-            image to saved
-        }) { (bmp, saved) ->
-            if (saved != null) scannedPageUris.add(saved)
+            DocumentScanProcessor.loadBitmap(applicationContext, uri, maxDim = 2000)
+        }) { image ->
+            val bmp = image ?: run {
+                Toast.makeText(this, "图片读取失败，请重试", Toast.LENGTH_SHORT).show()
+                if (rawBitmap == null) {
+                    val fallback = previous ?: inputUri
+                    if (fallback != null && fallback != uri) binding.root.post { loadInputImage(fallback) }
+                }
+                return@process
+            }
+            inputUri = uri
+            if (previous != null) scannedPageUris.add(previous)
             rawBitmap?.recycle()
             croppedBitmap?.recycle()
             enhancedBitmap?.recycle()
@@ -303,7 +334,7 @@ class DocumentScanActivity : AppCompatActivity() {
     }
 
     private fun updatePageBadge() {
-        val count = scannedPageUris.size + if (enhancedBitmap != null) 1 else 0
+        val count = scannedPageUris.size + if (rawBitmap != null) 1 else 0
         binding.tvPageCounter.text = "$count 页"
     }
 

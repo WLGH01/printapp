@@ -155,7 +155,7 @@ class MainActivity : AppCompatActivity() {
         insetContent(ui.root)
         if (savedInstanceState == null) lifecycleScope.launch(Dispatchers.IO) {
             val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
-            for (folder in listOf(cacheDir, java.io.File(cacheDir, "captures"))) {
+            for (folder in listOf(cacheDir, java.io.File(cacheDir, "captures"), java.io.File(cacheDir, "shared"))) {
                 folder.listFiles()?.filter { file ->
                     file.isFile && file.lastModified() < cutoff &&
                         (file.name.startsWith("scan_") || file.name.startsWith("raw_scan_") ||

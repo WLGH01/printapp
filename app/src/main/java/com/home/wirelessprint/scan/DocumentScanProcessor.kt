@@ -87,7 +87,7 @@ object DocumentScanProcessor {
      * 使用 Android 原生 Matrix.setPolyToPoly 将斜拍梯形文档拉正为方正矩形。
      */
     fun perspectiveCrop(src: Bitmap, normCorners: List<PointF>): Bitmap {
-        if (normCorners.size != 4) return src.copy(Bitmap.Config.ARGB_8888, false)
+        require(validCrop(normCorners)) { "请检查四角，裁切范围过小或边线交叉" }
 
         val w = src.width.toFloat()
         val h = src.height.toFloat()
@@ -113,9 +113,7 @@ object DocumentScanProcessor {
         )
 
         val matrix = Matrix()
-        if (!matrix.setPolyToPoly(srcPoly, 0, dstPoly, 0, 4)) {
-            return src.copy(Bitmap.Config.ARGB_8888, false)
-        }
+        require(matrix.setPolyToPoly(srcPoly, 0, dstPoly, 0, 4)) { "无法拉正，请重新调整四角" }
 
         val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)

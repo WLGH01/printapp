@@ -4,7 +4,7 @@
     <LinearLayout style="@style/Row" android:paddingLeft="8dp" android:paddingRight="8dp">
         <Button android:id="@+id/back" style="@style/Action" android:text="返回"/>
         <TextView android:id="@+id/title" style="@style/Heading" android:text="打印预览" android:gravity="center"/>
-        <Button android:id="@+id/export" style="@style/Action" android:text="保存 PDF"/>
+        <Button android:id="@+id/export" style="@style/Action" android:text="@string/export_menu" android:contentDescription="@string/export_description"/>
     </LinearLayout>
     <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
         <LinearLayout style="@style/Column" android:paddingLeft="16dp" android:paddingRight="16dp">
@@ -31,7 +31,8 @@
                 <LinearLayout style="@style/Row">
                     <TextView style="@style/Heading" android:text="打印份数" android:textSize="15sp"/>
                     <Button android:id="@+id/less" style="@style/Action" android:text="−" android:textSize="18sp" android:contentDescription="减少一份"/>
-                    <TextView android:id="@+id/copies" style="@style/Caption" android:minWidth="36dp" android:gravity="center" android:textSize="17sp"
+                    <TextView android:id="@+id/copies" style="@style/Caption" android:minWidth="48dp" android:minHeight="48dp"
+                        android:background="@drawable/bg_entry" android:gravity="center" android:textSize="17sp"
                         android:textStyle="bold" android:textColor="@color/text_primary"/>
                     <Button android:id="@+id/more" style="@style/Action" android:text="＋" android:textSize="18sp" android:contentDescription="增加一份"/>
                 </LinearLayout>
@@ -50,6 +51,10 @@
                         android:padding="14dp" android:minHeight="48dp" android:background="@drawable/bg_entry"
                         android:inputType="textVisiblePassword" android:maxLength="100" android:singleLine="true"/>
                 </com.google.android.material.textfield.TextInputLayout>
+                <LinearLayout style="@style/Row" android:layout_marginTop="4dp">
+                    <TextView style="@style/Heading" android:text="@string/print_sides" android:textSize="15sp"/>
+                    <Button android:id="@+id/sides" style="@style/Action"/>
+                </LinearLayout>
                 <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/mono" style="@style/Row" android:text="黑白打印" android:minHeight="48dp"/>
                 <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/landscape" style="@style/Row" android:text="横向排版" android:minHeight="48dp"/>
                 <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/fill" style="@style/Row" android:text="铺满照片（裁切边缘）" android:minHeight="48dp"/>

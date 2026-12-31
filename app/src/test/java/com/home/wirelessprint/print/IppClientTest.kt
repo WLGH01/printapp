@@ -44,6 +44,7 @@ class IppClientTest {
     private fun int(n: Int) = ByteBuffer.allocate(4).putInt(n).array()
 
     private fun server(status: Int = 0, accepting: Boolean = true, invalidId: Boolean = false,
+                       sides: List<String> = emptyList(),
                        test: (IppClient, List<ByteArray>) -> Unit) {
         val requests = CopyOnWriteArrayList<ByteArray>()
         val http = ServerSocket().apply { bind(InetSocketAddress("127.0.0.1", 0)) }
@@ -75,6 +76,9 @@ class IppClientTest {
                     it.field(0x23, "printer-state", int(3))
                     it.field(0x22, "printer-is-accepting-jobs", byteArrayOf(if (accepting) 1 else 0))
                     it.field(0x22, "page-ranges-supported", byteArrayOf(1))
+                    sides.forEachIndexed { i, mode ->
+                        it.field(0x44, if (i == 0) "sides-supported" else "", mode.toByteArray())
+                    }
                     it.field(0x49, "document-format-supported", "image/png".toByteArray())
                     it.field(0x49, "", "application/pdf".toByteArray())
                     it.field(0x42, "printer-name", "Samsung".toByteArray())
@@ -101,11 +105,11 @@ class IppClientTest {
         finally { http.close(); worker.join(1000) }
     }
 
-    private fun print(client: IppClient): Receipt {
+    private fun print(client: IppClient, sides: Sides = Sides.DEFAULT): Receipt {
         val file = File.createTempFile("job-", ".pdf")
         try {
             file.writeText("%PDF-test")
-            return client.submit(file, "中文打印", PrintOptions(3, true, listOf(1..1, 3..4), true))
+            return client.submit(file, "中文打印", PrintOptions(3, true, listOf(1..1, 3..4), true, sides))
         } finally { file.delete() }
     }
 
@@ -118,11 +122,22 @@ class IppClientTest {
         assertTrue(data.contains("copies\u0000\u0004\u0000\u0000\u0000\u0003"))
         assertTrue(data.contains("print-scaling"))
         assertTrue(data.contains("monochrome"))
+        assertFalse(data.contains("sides"))
         assertTrue(data.contains("page-ranges\u0000\b" +
             String(int(1) + int(1) + byteArrayOf(0x33,0,0,0,8) + int(3) + int(4), Charsets.ISO_8859_1)))
         assertEquals(5, client.job(987))
         assertEquals(7, client.job(987, cancel = true))
         assertEquals(listOf(0x4002, 11, 2, 9, 8), requests.map { ByteBuffer.wrap(it).getShort(2).toInt() })
+    }
+
+    @Test fun explicitSidesRequireSupport() = server(sides = listOf("one-sided", "two-sided-long-edge")) { client, requests ->
+        assertThrows(IppException::class.java) { print(client, Sides.SHORT_EDGE) }
+        assertEquals(1, requests.size)
+        assertTrue(requests.single().toString(Charsets.ISO_8859_1).contains("sides-supported"))
+        print(client, Sides.LONG_EDGE)
+        assertTrue(requests.last().toString(Charsets.ISO_8859_1).contains("sides\u0000\u0013two-sided-long-edge"))
+        print(client, Sides.SINGLE)
+        assertTrue(requests.last().toString(Charsets.ISO_8859_1).contains("sides\u0000\u0009one-sided"))
     }
 
     @Test fun refusedQueueNeverReceivesDocument() = server(accepting = false) { client, requests ->

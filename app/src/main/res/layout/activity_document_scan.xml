@@ -80,7 +80,7 @@
                 android:layout_marginTop="10dp"
                 android:gravity="center"
                 android:lineSpacingExtra="4dp"
-                android:text="支持四点斜拍拉正、智能漂白去灰底、自适应去阴影黑白\n可连续扫描多页，预览打印或保存 PDF"
+                android:text="@string/scan_intro"
                 android:textColor="#94A3B8"
                 android:textSize="13sp" />
 
@@ -148,7 +148,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center"
-                android:text="拖动蓝色圆点对准纸张四个角，点击「拉正并增强」"
+                android:text="@string/crop_tip"
                 android:textColor="#CBD5E1"
                 android:textSize="12sp" />
 
@@ -182,6 +182,22 @@
                     android:textColor="#FFFFFF"
                     app:backgroundTint="#334155" />
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnDetectPaper"
+                    android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="52dp" android:paddingLeft="2dp" android:paddingRight="2dp"
+                    android:textSize="13sp" android:text="@string/detect_paper"
+                    android:textColor="#FFFFFF" app:backgroundTint="#135589" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/Row">
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRetake"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="52dp" android:layout_marginEnd="6dp"
+                    android:textSize="13sp" android:text="@string/retake_page"
+                    android:textColor="#FFFFFF" app:backgroundTint="#334155" />
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnConfirmCrop"
                     android:paddingLeft="4dp" android:paddingRight="4dp" android:textSize="13sp"

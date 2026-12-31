@@ -1,6 +1,7 @@
 package com.home.wirelessprint.print
 
 import android.app.Application
+import android.content.Intent
 import android.graphics.*
 import android.net.Uri
 import android.os.Bundle
@@ -25,7 +26,7 @@ import java.io.File
 data class PreviewState(
     val page: Bitmap? = null, val index: Int = 0, val total: Int = 0,
     val copies: Int = 1, val loading: Boolean = false, val sending: Boolean = false,
-    val error: String? = null, val done: String? = null
+    val error: String? = null, val done: String? = null, val sides: Sides = Sides.DEFAULT
 )
 
 class PreviewModel(app: Application) : AndroidViewModel(app) {
@@ -84,20 +85,40 @@ class PreviewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun save(uri: Uri) {
-        if (state.value.loading || state.value.sending) return
-        state.value = state.value.copy(loading = true)
+    fun save(uri: Uri, png: Boolean) {
+        val current = state.value
+        val page = current.page
+        if (current.loading || current.sending || page == null) {
+            Toast.makeText(getApplication(), "预览已变更，请重新导出", Toast.LENGTH_LONG).show()
+            return
+        }
+        val mono = store.mono
+        state.value = current.copy(loading = true)
         viewModelScope.launch {
             val message = runCatching {
                 withContext(Dispatchers.IO) {
                     val stream = getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
                         ?: error("无法写入")
-                    stream.use { out -> file.inputStream().use { it.copyTo(out) } }
+                    stream.buffered().use { out ->
+                        if (png) writePreviewPng(page, mono, out)
+                        else file.inputStream().use { it.copyTo(out) }
+                    }
                 }
-                "已保存全部页面"
+                if (png) "已保存第 ${current.index + 1} 页图片" else "已保存全部页面"
             }.getOrDefault("保存失败，请检查存储空间")
             state.value = state.value.copy(loading = false)
             Toast.makeText(getApplication(), message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    suspend fun share(title: String): Intent {
+        val current = state.value
+        check(!current.loading && !current.sending && current.page != null)
+        state.value = current.copy(loading = true)
+        try {
+            return withContext(Dispatchers.IO) { sharePdf(getApplication(), file, title) }
+        } finally {
+            state.value = state.value.copy(loading = false)
         }
     }
 
@@ -110,8 +131,9 @@ class PreviewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val result = withContext(Dispatchers.IO) {
                     val receipt = IppClient(address).submit(file, source.kind.title, options)
-                    val pages = if (options.pages.isEmpty()) current.total else options.pages.sumOf { it.last - it.first + 1 }
-                    runCatching { store.record("${source.kind.title}  ·  $pages 页 × ${options.copies} 份", address.ipp, receipt.id) }
+                    val pages = options.pageCount(current.total)
+                    val mode = if (options.sides == Sides.DEFAULT) "" else " · ${options.sides.label}"
+                    runCatching { store.record("${source.kind.title}  ·  $pages 页 × ${options.copies} 份$mode", address.ipp, receipt.id) }
                     receipt
                 }
                 val msg = "已提交到队列" + (result.id?.let { "  #$it" } ?: "") +
@@ -136,9 +158,11 @@ class PreviewActivity : AppCompatActivity() {
         if (uris.isNotEmpty()) updateLayout(model.layout.copy(photos = model.layout.photos + uris.map(::Photo)))
     }
     private val exportPdf = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) {
-        it?.let(model::save)
+        if (it != null) model.save(it, png = false)
     }
-    private val gray = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+    private val exportPng = registerForActivityResult(ActivityResultContracts.CreateDocument("image/png")) {
+        if (it != null) model.save(it, png = true)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -182,7 +206,7 @@ class PreviewActivity : AppCompatActivity() {
         ui.landscape.isChecked = ui.landscape.isVisible && store.landscape
         ui.mono.setOnCheckedChangeListener { _, checked ->
             store.prefs.edit().putBoolean("pref_monochrome", checked).apply()
-            ui.pageImage.colorFilter = if (checked) gray else null
+            ui.pageImage.colorFilter = if (checked) grayscale else null
         }
         ui.landscape.setOnCheckedChangeListener { _, checked ->
             store.prefs.edit().putBoolean("pref_landscape", checked).apply()
@@ -211,15 +235,24 @@ class PreviewActivity : AppCompatActivity() {
         ui.pageImage.setOnClickListener {
             model.state.value.page?.let { inspectPage(it, ui.pageImage.colorFilter) }
         }
-        ui.pageNum.setOnClickListener { jumpToPage() }
+        ui.pageNum.setOnClickListener {
+            val s = model.state.value
+            promptNumber("跳转页码", "跳转", s.index + 1, s.total) { model.turn(it - 1) }
+        }
+        ui.copies.setOnClickListener {
+            promptNumber("打印份数", "确定", model.state.value.copies, 99) {
+                model.state.value = model.state.value.copy(copies = it)
+            }
+        }
         ui.less.setOnClickListener { changeCopies(-1) }
         ui.more.setOnClickListener { changeCopies(1) }
-        ui.export.setOnClickListener {
-            MaterialAlertDialogBuilder(this).setTitle("保存完整 PDF？")
-                .setMessage("将保存全部页面。黑白模式、页码与份数只用于打印。")
-                .setNegativeButton("取消", null).setPositiveButton("保存") { _, _ ->
-                    exportPdf.launch("${source.kind.title}.pdf")
-                }.show()
+        ui.export.setOnClickListener { showExportMenu() }
+        ui.sides.setOnClickListener {
+            MaterialAlertDialogBuilder(this).setTitle("单双面打印")
+                .setSingleChoiceItems(Sides.entries.map { it.label }.toTypedArray(), model.state.value.sides.ordinal) { d, i ->
+                    model.state.value = model.state.value.copy(sides = Sides.entries[i], error = null)
+                    d.dismiss()
+                }.setNegativeButton("取消", null).show()
         }
         ui.destination.setOnClickListener {
             configurePrinter { model.state.value = model.state.value.copy(error = null); show(model.state.value) }
@@ -239,7 +272,14 @@ class PreviewActivity : AppCompatActivity() {
                         return@setOnClickListener
                     }
                     ui.rangeBox.error = null
-                    model.send(source, PrintOptions(s.copies, ui.mono.isChecked, ranges, source.kind == Kind.ID))
+                    val options = PrintOptions(s.copies, ui.mono.isChecked, ranges, source.kind == Kind.ID, s.sides)
+                    val pages = options.pageCount(s.total)
+                    val count = pages.toLong() * s.copies
+                    if (count < 20) model.send(source, options)
+                    else MaterialAlertDialogBuilder(this).setTitle("确认打印 $count 页？")
+                        .setMessage("${store.printer} · ${s.sides.label}\n$pages 页 × ${s.copies} 份，请核对份数和页码。")
+                        .setNegativeButton("返回检查", null)
+                        .setPositiveButton("确认提交") { _, _ -> model.send(source, options) }.show()
                 }
             }
         }
@@ -264,23 +304,48 @@ class PreviewActivity : AppCompatActivity() {
         prepare()
     }
 
-    private fun jumpToPage() {
-        val s = model.state.value
+    private fun showExportMenu() {
+        val page = model.state.value.index + 1
+        val title = source.kind.title
+        val items = arrayOf("保存完整 PDF", "分享完整 PDF", "保存第 $page 页预览图（PNG）")
+        MaterialAlertDialogBuilder(this).setTitle("导出").setItems(items) { _, i ->
+            if (i == 2) exportPng.launch("${title}_第${page}页.png")
+            else {
+                val action = if (i == 0) "保存" else "分享"
+                MaterialAlertDialogBuilder(this).setTitle("${action}完整 PDF？")
+                    .setMessage("包含全部 ${model.state.value.total} 页。黑白模式、页码与份数只用于打印。")
+                    .setNegativeButton("取消", null).setPositiveButton(action) { _, _ ->
+                        if (i == 0) exportPdf.launch("$title.pdf")
+                        else lifecycleScope.launch {
+                            try {
+                                startActivity(Intent.createChooser(model.share(title), "分享完整 PDF"))
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Toast.makeText(this@PreviewActivity, "分享失败，请尝试保存 PDF", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }.show()
+            }
+        }.setNegativeButton("取消", null).show()
+    }
+
+    private fun promptNumber(title: String, action: String, value: Int, max: Int, apply: (Int) -> Unit) {
         val field = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "1 – ${s.total}"
-            setText((s.index + 1).toString())
+            hint = "1 – $max"
+            setText(value.toString())
             selectAll()
             gravity = android.view.Gravity.CENTER
         }
-        val dialog = MaterialAlertDialogBuilder(this).setTitle("跳转页码").setView(field)
-            .setPositiveButton("跳转", null).setNegativeButton("取消", null).show()
+        val dialog = MaterialAlertDialogBuilder(this).setTitle(title).setView(field)
+            .setPositiveButton(action, null).setNegativeButton("取消", null).show()
         dialog.getButton(-1).setOnClickListener {
             val n = field.text.toString().toIntOrNull()
-            if (n == null || n !in 1..s.total) field.error = "请输入 1 到 ${s.total} 之间的页码"
+            if (n == null || n !in 1..max) field.error = "请输入 1 到 $max 之间的数字"
             else {
                 dialog.dismiss()
-                model.turn(n - 1)
+                apply(n)
             }
         }
     }
@@ -297,7 +362,7 @@ class PreviewActivity : AppCompatActivity() {
         val ready = !s.loading && !s.sending && s.done == null
         loading.isVisible = s.loading || s.sending
         pageImage.setImageBitmap(s.page)
-        pageImage.colorFilter = if (mono.isChecked) gray else null
+        pageImage.colorFilter = if (mono.isChecked) grayscale else null
         pageNum.text = when {
             s.loading -> "正在处理…"
             s.page == null -> "预览失败"
@@ -313,6 +378,10 @@ class PreviewActivity : AppCompatActivity() {
         val selected = if (s.total < 2 || ranges.text.isNullOrBlank()) s.total else
             runCatching { parsePages(ranges.text.toString(), s.total).sumOf { it.last - it.first + 1 } }.getOrNull()
         copies.text = s.copies.toString()
+        copies.contentDescription = "打印 ${s.copies} 份，点按修改"
+        copies.isEnabled = ready
+        sides.text = "${s.sides.label} ▾"
+        sides.isEnabled = ready
         less.isEnabled = ready && s.copies > 1
         more.isEnabled = ready && s.copies < 99
         listOf(mono, landscape, fill, ranges, onlyPage, allPages, oddPages, evenPages, destination, editPhotos, addPhotos, sheetSize).forEach { it.isEnabled = ready }

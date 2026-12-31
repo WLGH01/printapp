@@ -27,14 +27,11 @@ class CropOverlayView @JvmOverloads constructor(
     private var bitmap: Bitmap? = null
     private val imageRect = RectF()
     private val drawMatrix = Matrix()
+    private val density = resources.displayMetrics.density
 
     // 归一化四点坐标（左上、右上、右下、左下）
-    private val corners = mutableListOf(
-        PointF(0.06f, 0.06f),
-        PointF(0.94f, 0.06f),
-        PointF(0.94f, 0.94f),
-        PointF(0.06f, 0.94f)
-    )
+    private fun fullFrame() = listOf(PointF(0f, 0f), PointF(1f, 0f), PointF(1f, 1f), PointF(0f, 1f))
+    private val corners = fullFrame()
 
     var cropOverlayVisible: Boolean = true
         set(value) {
@@ -52,7 +49,7 @@ class CropOverlayView @JvmOverloads constructor(
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#3B82F6")
         style = Paint.Style.STROKE
-        strokeWidth = 6f
+        strokeWidth = 2f * density
     }
     private val handleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -61,7 +58,7 @@ class CropOverlayView @JvmOverloads constructor(
     private val handleStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#2563EB")
         style = Paint.Style.STROKE
-        strokeWidth = 7f
+        strokeWidth = 3f * density
     }
 
     fun setImageBitmap(bmp: Bitmap?, resetCorners: Boolean = false) {
@@ -73,11 +70,11 @@ class CropOverlayView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun resetCropCorners() {
-        corners[0].set(0.06f, 0.06f)
-        corners[1].set(0.94f, 0.06f)
-        corners[2].set(0.94f, 0.94f)
-        corners[3].set(0.06f, 0.94f)
+    fun resetCropCorners() = setCropCorners(fullFrame())
+
+    fun setCropCorners(points: List<PointF>) {
+        require(validCrop(points))
+        corners.forEachIndexed { i, corner -> corner.set(points[i]) }
         invalidate()
     }
 
@@ -92,7 +89,7 @@ class CropOverlayView @JvmOverloads constructor(
         val bmp = bitmap ?: return
         if (width == 0 || height == 0) return
 
-        val pad = 28f
+        val pad = 16f * density
         val availW = (width - pad * 2).coerceAtLeast(1f)
         val availH = (height - pad * 2).coerceAtLeast(1f)
         val scale = min(availW / bmp.width, availH / bmp.height)
@@ -147,9 +144,28 @@ class CropOverlayView @JvmOverloads constructor(
 
         // 四个可拖拽圆柄
         for (p in pts) {
-            canvas.drawCircle(p.x, p.y, 24f, handleFillPaint)
-            canvas.drawCircle(p.x, p.y, 24f, handleStrokePaint)
+            canvas.drawCircle(p.x, p.y, 10f * density, handleFillPaint)
+            canvas.drawCircle(p.x, p.y, 10f * density, handleStrokePaint)
         }
+        if (activeCornerIndex >= 0) drawLoupe(canvas, bmp, pts[activeCornerIndex])
+    }
+
+    private fun drawLoupe(canvas: Canvas, image: Bitmap, target: PointF) {
+        val radius = min(54f * density, min(width, height) * 0.21f)
+        val cy = radius + 8f * density
+        val cx = if (target.x < width / 2f) width - cy else cy
+        canvas.save()
+        canvas.clipPath(Path().apply { addCircle(cx, cy, radius, Path.Direction.CW) })
+        canvas.drawColor(Color.DKGRAY)
+        canvas.translate(cx, cy)
+        canvas.scale(2.5f, 2.5f)
+        canvas.translate(-target.x, -target.y)
+        canvas.drawBitmap(image, drawMatrix, bitmapPaint)
+        canvas.restore()
+        canvas.drawCircle(cx, cy, radius, handleStrokePaint)
+        val tick = radius * 0.22f
+        canvas.drawLine(cx - tick, cy, cx + tick, cy, linePaint)
+        canvas.drawLine(cx, cy - tick, cx, cy + tick, linePaint)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -160,7 +176,7 @@ class CropOverlayView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 var bestIdx = -1
-                var bestDist = 90f
+                var bestDist = 36f * density
                 for (i in corners.indices) {
                     val px = imageRect.left + corners[i].x * imageRect.width()
                     val py = imageRect.top + corners[i].y * imageRect.height()
@@ -173,6 +189,7 @@ class CropOverlayView @JvmOverloads constructor(
                 activeCornerIndex = bestIdx
                 if (activeCornerIndex >= 0) {
                     parent?.requestDisallowInterceptTouchEvent(true)
+                    invalidate()
                     return true
                 }
             }
@@ -181,7 +198,11 @@ class CropOverlayView @JvmOverloads constructor(
                 if (activeCornerIndex >= 0) {
                     val nx = ((event.x - imageRect.left) / imageRect.width()).coerceIn(0f, 1f)
                     val ny = ((event.y - imageRect.top) / imageRect.height()).coerceIn(0f, 1f)
-                    corners[activeCornerIndex].set(nx, ny)
+                    val point = corners[activeCornerIndex]
+                    val oldX = point.x
+                    val oldY = point.y
+                    point.set(nx, ny)
+                    if (!validCrop(corners)) point.set(oldX, oldY)
                     invalidate()
                     return true
                 }
@@ -189,6 +210,7 @@ class CropOverlayView @JvmOverloads constructor(
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 activeCornerIndex = -1
+                invalidate()
                 parent?.requestDisallowInterceptTouchEvent(false)
             }
         }
